@@ -57,6 +57,9 @@ export class ChatHeadlessImpl implements ChatHeadless {
   private analyticsService: AnalyticsEventService;
   private credentialsSessionStorageKey: string | undefined;
 
+  // Tracks restarts to identify and ignore requests from previous conversations.
+  private conversationGeneration = 0;
+
   private isImpressionAnalyticEventSent = false;
 
   /**
@@ -361,6 +364,7 @@ export class ChatHeadlessImpl implements ChatHeadless {
   }
 
   restartConversation() {
+    this.conversationGeneration++;
     if (isChatEventClient(this.chatClient)) {
       this.removeSessionAgentCredentials();
       this.chatClient.resetSession();
@@ -401,18 +405,14 @@ export class ChatHeadlessImpl implements ChatHeadless {
       return;
     }
     return this.nextMessageHandler(
-      async () => {
+      () => {
         const { messages, conversationId, notes } = this.state.conversation;
-        const nextMessage = await client.getNextMessage({
+        return client.getNextMessage({
           conversationId,
           messages,
           notes,
           context: this.state.meta.context,
         });
-        this.setConversationId(nextMessage.conversationId);
-        this.addMessage(nextMessage.message);
-        this.setMessageNotes(nextMessage.notes);
-        return nextMessage;
       },
       text,
       source
@@ -428,7 +428,7 @@ export class ChatHeadlessImpl implements ChatHeadless {
       throw new Error("streamNextMessage is not supported by this client.");
     }
     return this.nextMessageHandler(
-      async () => {
+      async (isCurrentConversation) => {
         let messageResponse: MessageResponse | undefined = undefined;
         let nextMessage: Message = {
           source: MessageSource.BOT,
@@ -441,13 +441,25 @@ export class ChatHeadlessImpl implements ChatHeadless {
           notes,
           context: this.state.meta.context,
         });
+        // Avoid consuming the old conversation's stream after a restart
+        if (!isCurrentConversation()) {
+          return;
+        }
         stream.addEventListener(StreamEventName.StartEvent, ({ data }) => {
+          // Prevent old notes and loading status from overwriting the new conversation
+          if (!isCurrentConversation()) {
+            return;
+          }
           this.setChatLoadingStatus(false);
           this.setMessageNotes(data);
         });
         stream.addEventListener(
           StreamEventName.TokenStreamEvent,
           ({ data }) => {
+            // Prevent late tokens from restoring the old message history
+            if (!isCurrentConversation()) {
+              return;
+            }
             nextMessage = {
               ...nextMessage,
               text: nextMessage.text + data.token,
@@ -456,8 +468,6 @@ export class ChatHeadlessImpl implements ChatHeadless {
           }
         );
         stream.addEventListener(StreamEventName.EndEvent, ({ data }) => {
-          this.setConversationId(data.conversationId);
-          this.setMessages([...messages, data.message]);
           messageResponse = data;
         });
         await stream.consume();
@@ -479,6 +489,7 @@ export class ChatHeadlessImpl implements ChatHeadless {
    * Setup relevant state before hitting Chat API endpoint for next message, such as
    * setting loading status, "canSendMessage" status, and appending new user's message
    * in conversation state.
+   * Applies the final response only if the conversation has not been restarted.
    *
    * @remarks
    * If the response contains integration details, it will trigger a handoff to the next client.
@@ -491,7 +502,9 @@ export class ChatHeadlessImpl implements ChatHeadless {
    * @returns a Promise of a response from the Chat API
    */
   private async nextMessageHandler(
-    nextMessageFn: () => Promise<MessageResponse>,
+    nextMessageFn: (
+      isCurrentConversation: () => boolean
+    ) => Promise<MessageResponse | undefined>,
     text?: string,
     source: MessageSource = MessageSource.USER
   ): Promise<MessageResponse | undefined> {
@@ -501,6 +514,9 @@ export class ChatHeadlessImpl implements ChatHeadless {
       );
       return;
     }
+    const generation = this.conversationGeneration;
+    const isCurrentConversation = () =>
+      generation === this.conversationGeneration;
     this.setCanSendMessage(false);
     this.setChatLoadingStatus(true);
     let messages: Message[] = this.state.conversation.messages;
@@ -517,12 +533,24 @@ export class ChatHeadlessImpl implements ChatHeadless {
     }
     let messageResponse;
     try {
-      messageResponse = await nextMessageFn();
+      messageResponse = await nextMessageFn(isCurrentConversation);
     } catch (e) {
+      // Resolve stale errors as skipped requests so callers do not retry them
+      // or display an error in the restarted conversation
+      if (!isCurrentConversation()) {
+        return;
+      }
       this.setCanSendMessage(true);
       this.setChatLoadingStatus(false);
       return Promise.reject(e);
     }
+    // Prevent an old response from replacing the new conversation's ID, messages, and notes
+    if (!isCurrentConversation() || !messageResponse) {
+      return;
+    }
+    this.setConversationId(messageResponse.conversationId);
+    this.setMessages([...messages, messageResponse.message]);
+    this.setMessageNotes(messageResponse.notes);
     await this.report({
       action: "CHAT_RESPONSE",
       timestamp: messageResponse.message.timestamp,
@@ -531,6 +559,10 @@ export class ChatHeadlessImpl implements ChatHeadless {
         responseId: messageResponse.message.responseId,
       },
     });
+    // Don't let the old response set canSendMessage/isLoading for a newer request
+    if (!isCurrentConversation()) {
+      return;
+    }
     this.setCanSendMessage(true);
     this.setChatLoadingStatus(false);
     if (!!messageResponse.integrationDetails) {
