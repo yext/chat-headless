@@ -26,6 +26,7 @@
     "generate-notices": "../../generate-notices.sh",
     "generate-docs": "api-extractor run --local --verbose && api-documenter markdown --input-folder temp --output-folder docs && rm -rf temp",
     "build:js": "rollup --config ../../rollup.config.mjs",
+    "prepack": "npm run build --workspace=@yext/chat-headless && npm run build",
     "build": "rm -rf dist/** && npm run build:js && npm run generate-docs && npm run generate-notices"
   },
   "repository": {
