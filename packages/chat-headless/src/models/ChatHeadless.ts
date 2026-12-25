@@ -131,7 +131,7 @@ export interface ChatHeadless {
    *
    * @remarks
    * once a CHAT_IMPRESSION analytics event is reported, subsequent
-   * CHAT_IMPRESSION reports will not be send.
+   * CHAT_IMPRESSION reports will not be sent.
    *
    * @public
    */
@@ -170,9 +170,9 @@ export interface ChatHeadless {
   /**
    * Performs a Chat Stream API request for the next message generated
    * by chat bot using the conversation state (e.g. message history and notes).
-   * The new message's "text" field is continously updated as tokens from the
+   * The new message's "text" field is continuously updated as tokens from the
    * stream are consumed. Remaining conversation state are updated once the
-   * final event from the stream is recieved.
+   * final event from the stream is received.
    *
    * @public
    *
