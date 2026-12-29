@@ -55,7 +55,7 @@ export const loadSessionState = (botId: string): ConversationState => {
       }
     } catch (e) {
       console.warn(
-        "Unabled to load saved state: error parsing state. Starting with a fresh state."
+        "Unable to load saved state: error parsing state. Starting with a fresh state."
       );
       localStorage.removeItem(getStateLocalStorageKey(hostname, botId));
     }

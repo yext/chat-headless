@@ -320,7 +320,7 @@ describe("loadSessionState works as expected", () => {
     });
     expect(consoleWarnSpy).toBeCalledTimes(1);
     expect(consoleWarnSpy).toBeCalledWith(
-      "Unabled to load saved state: error parsing state. Starting with a fresh state."
+      "Unable to load saved state: error parsing state. Starting with a fresh state."
     );
   });
 

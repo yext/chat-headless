@@ -3,7 +3,7 @@ import { AnalyticsConfig, EventPayload } from "@yext/analytics";
 import { ChatConfig } from "@yext/chat-core";
 
 /**
- * The configuration for a SearchHeadless instance.
+ * The configuration for a ChatHeadless instance.
  *
  * @public
  */
